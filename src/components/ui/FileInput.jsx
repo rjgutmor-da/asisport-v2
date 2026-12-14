@@ -2,6 +2,66 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Upload, Camera, X, AlertCircle, Loader2 } from 'lucide-react';
 import imageCompression from 'browser-image-compression';
 
+const rearCamera = /\b(rear|back|environment|trasera|posterior)\b/i;
+const frontCamera = /\b(front|frontal|selfie)\b/i;
+
+const findRearCamera = async () => {
+    const devices = await navigator.mediaDevices.enumerateDevices?.().catch(() => []);
+    return devices?.find(device =>
+        device.kind === 'videoinput' && device.deviceId && rearCamera.test(device.label)
+    );
+};
+
+const openStudentCamera = async () => {
+    const openDevice = device => navigator.mediaDevices.getUserMedia({
+        video: { deviceId: { exact: device.deviceId } }
+    });
+
+    // En PC, Windows puede identificar la cámara por nombre y omitir facingMode.
+    const rear = await findRearCamera();
+    if (rear) return openDevice(rear);
+
+    let stream;
+    try {
+        stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { exact: 'environment' } }
+        });
+    } catch (error) {
+        if (!['OverconstrainedError', 'NotFoundError'].includes(error.name)) throw error;
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    }
+
+    // Algunos navegadores solo revelan los nombres después de conceder permiso.
+    const [track] = stream.getVideoTracks();
+    const settings = track.getSettings();
+    if (settings.facingMode === 'environment' || rearCamera.test(track.label)) return stream;
+    const detected = await findRearCamera();
+    if (detected && detected.deviceId !== settings.deviceId) {
+        stream.getTracks().forEach(item => item.stop());
+        return openDevice(detected);
+    }
+    if (settings.facingMode === 'user' || frontCamera.test(track.label)) {
+        stream.getTracks().forEach(item => item.stop());
+        throw new DOMException('No se encontró la cámara trasera.', 'NotFoundError');
+    }
+    return stream;
+};
+
+// El recorte centrado coincide con object-cover en la vista previa cuadrada.
+const squarePhoto = (source, name) => {
+    const width = source.videoWidth || source.naturalWidth;
+    const height = source.videoHeight || source.naturalHeight;
+    const side = Math.min(width, height);
+    const size = Math.min(side, 800);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, size, size);
+    ctx.drawImage(source, (width - side) / 2, (height - side) / 2, side, side, 0, 0, size, size);
+    return imageCompression.canvasToFile(canvas, 'image/jpeg', name, Date.now(), 0.94);
+};
+
 const FileInput = ({ label, name, onChange, error }) => {
     const [preview, setPreview] = useState(null);
     const [localError, setLocalError] = useState('');
@@ -10,15 +70,35 @@ const FileInput = ({ label, name, onChange, error }) => {
     // Estados para la webcam
     const [showWebcam, setShowWebcam] = useState(false);
     const videoRef = useRef(null);
-    const streamRef = useRef(null);
+    const [cameraReady, setCameraReady] = useState(false);
     const inputRef = useRef(null);
 
-    // Limpiar la cámara al desmontar
     useEffect(() => {
+        if (!showWebcam) return;
+        let cancelled = false;
+        let stream;
+        const video = videoRef.current;
+        openStudentCamera().then(camera => {
+            if (cancelled) {
+                camera.getTracks().forEach(track => track.stop());
+                return;
+            }
+            stream = camera;
+            video.srcObject = stream;
+            return video.play();
+        }).catch(err => {
+            if (cancelled) return;
+            setShowWebcam(false);
+            setLocalError(err.name === 'NotFoundError'
+                ? 'No se encontró la cámara trasera. Puedes subir una foto.'
+                : 'No se pudo abrir la cámara. Verifica los permisos y que esté disponible.');
+        });
         return () => {
-            stopCamera();
+            cancelled = true;
+            stream?.getTracks().forEach(track => track.stop());
+            video.srcObject = null;
         };
-    }, []);
+    }, [showWebcam]);
 
     const compressImage = async (file) => {
         const TARGET_KB = 100 * 1024; // 100 KB target
@@ -29,7 +109,7 @@ const FileInput = ({ label, name, onChange, error }) => {
             fileType: 'image/jpeg',
         };
         try {
-            let compressedFile = await imageCompression(file, options);
+            let compressedFile = file.size > TARGET_KB ? await imageCompression(file, options) : file;
 
             // Segundo pase si aún supera el target
             if (compressedFile.size > TARGET_KB) {
@@ -52,39 +132,35 @@ const FileInput = ({ label, name, onChange, error }) => {
         }
     };
 
-    const processFile = async (file) => {
-        if (!file) {
-            onChange(null);
-            return;
-        }
-
-        if (!file.type.startsWith('image/')) {
-            setLocalError('El archivo debe ser una imagen.');
-            return;
-        }
-
+    const processPhoto = async (source, name) => {
+        setCompressing(true);
         try {
-            setCompressing(true);
-            const fileToProcess = await compressImage(file);
-
-            const reader = new FileReader();
-            reader.onload = (event) => {
-                setPreview(event.target.result);
-                onChange(fileToProcess);
-                setCompressing(false);
-            };
-            reader.readAsDataURL(fileToProcess);
+            const image = typeof source === 'string' ? await imageCompression.loadImage(source) : source;
+            const file = await compressImage(await squarePhoto(image, name));
+            setPreview(await imageCompression.getDataUrlFromFile(file));
+            onChange(file);
         } catch (err) {
             console.error(err);
             setLocalError('Error al procesar la imagen.');
+        } finally {
             setCompressing(false);
         }
     };
 
-    const handleFileChange = (e) => {
+    const handleFileChange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (!file.type.startsWith('image/')) {
+            setLocalError('El archivo debe ser una imagen.');
+            return;
+        }
         setLocalError('');
-        setPreview(null);
-        processFile(e.target.files[0]);
+        const url = URL.createObjectURL(file);
+        try {
+            await processPhoto(url, file.name);
+        } finally {
+            URL.revokeObjectURL(url);
+        }
     };
 
     const triggerInput = () => {
@@ -98,53 +174,19 @@ const FileInput = ({ label, name, onChange, error }) => {
         setLocalError('');
         onChange(null);
         if (inputRef.current) inputRef.current.value = '';
-        stopCamera();
     };
 
-    // --- Funciones de Webcam ---
-    const startCamera = async () => {
+    const startCamera = () => {
         setLocalError('');
-        setPreview(null);
-        try {
-            const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-            streamRef.current = stream;
-            setShowWebcam(true);
-
-            // Esperar a que el video se renderice para asignarle el stream
-            setTimeout(() => {
-                if (videoRef.current) {
-                    videoRef.current.srcObject = stream;
-                    videoRef.current.play();
-                }
-            }, 100);
-        } catch (err) {
-            console.error("Error al acceder a la cámara:", err);
-            setLocalError("No se pudo acceder a la cámara. Verifica los permisos.");
-        }
-    };
-
-    const stopCamera = () => {
-        if (streamRef.current) {
-            streamRef.current.getTracks().forEach(track => track.stop());
-            streamRef.current = null;
-        }
-        setShowWebcam(false);
+        setCameraReady(false);
+        setShowWebcam(true);
     };
 
     const captureSnapshot = () => {
-        if (!videoRef.current) return;
-
-        const canvas = document.createElement('canvas');
-        canvas.width = videoRef.current.videoWidth;
-        canvas.height = videoRef.current.videoHeight;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
-
-        canvas.toBlob(async (blob) => {
-            stopCamera();
-            const file = new File([blob], `camara_${Date.now()}.jpg`, { type: 'image/jpeg' });
-            processFile(file);
-        }, 'image/jpeg', 0.9);
+        const video = videoRef.current;
+        if (!video?.videoWidth || !video.videoHeight) return;
+        processPhoto(video, `camara_${Date.now()}.jpg`);
+        setShowWebcam(false);
     };
 
     return (
@@ -152,11 +194,11 @@ const FileInput = ({ label, name, onChange, error }) => {
             {label && <label className="text-sm font-medium text-text-secondary">{label}</label>}
 
             <div className={`
-                relative flex flex-col items-center justify-center w-full min-h-[12rem] h-48 
+                relative flex flex-col items-center justify-center w-full
                 border-2 border-dashed rounded-xl overflow-hidden
                 transition-all duration-300
                 ${(error || localError) ? 'border-error bg-error/5' : 'border-border bg-surface/50 hover:border-primary/50'}
-                ${showWebcam ? 'bg-black' : ''}
+                ${showWebcam || preview ? 'max-w-xs' : 'min-h-[12rem]'}
             `}>
                 {compressing ? (
                     <div className="flex flex-col items-center gap-3">
@@ -164,35 +206,39 @@ const FileInput = ({ label, name, onChange, error }) => {
                         <p className="text-xs font-bold text-primary animate-pulse uppercase tracking-widest">Procesando...</p>
                     </div>
                 ) : showWebcam ? (
-                    <div className="relative w-full h-full flex items-center justify-center bg-black">
+                    <div className="w-full">
                         <video
                             ref={videoRef}
                             autoPlay
                             playsInline
-                            className="w-full h-full object-cover"
+                            muted
+                            onPlaying={() => setCameraReady(true)}
+                            className="block w-full aspect-square object-cover bg-black"
                         />
-                        <div className="absolute bottom-4 flex gap-4">
+                        <div className="flex flex-wrap items-center justify-center gap-2 p-2">
                             <button
                                 type="button"
-                                onClick={stopCamera}
-                                className="px-4 py-2 bg-error text-white font-bold rounded-full text-xs hover:bg-red-600 shadow-lg transition-transform active:scale-95"
+                                onClick={() => setShowWebcam(false)}
+                                className="px-2 py-2 bg-error text-white font-bold rounded-full text-xs hover:bg-red-600 shadow-lg transition-transform active:scale-95"
                             >
                                 Cancelar
                             </button>
                             <button
                                 type="button"
                                 onClick={captureSnapshot}
-                                className="px-6 py-2 bg-primary text-white font-bold rounded-full text-sm hover:scale-105 shadow-xl transition-all active:scale-95 flex items-center gap-2"
+                                disabled={!cameraReady}
+                                className="px-2 py-2 bg-primary text-white font-bold rounded-full text-xs hover:scale-105 shadow-xl transition-all active:scale-95 disabled:opacity-50 flex items-center gap-1"
                             >
-                                <Camera size={18} /> Tomar Foto
+                                <Camera size={14} /> Tomar Foto
                             </button>
                         </div>
                     </div>
                 ) : preview ? (
-                    <div className="relative w-full h-full p-2 bg-black/20 backdrop-blur-sm">
-                        <img src={preview} alt="Preview" className="w-full h-full object-contain rounded-lg" />
+                    <div className="relative w-full aspect-square">
+                        <img src={preview} alt="Vista previa de la foto del alumno" className="w-full h-full object-cover" />
                         <button
                             type="button"
+                            aria-label="Quitar foto"
                             onClick={clearSelection}
                             className="absolute top-3 right-3 p-2 bg-black/60 rounded-full text-white hover:bg-error transition-all shadow-xl border border-white/10"
                         >
@@ -200,12 +246,12 @@ const FileInput = ({ label, name, onChange, error }) => {
                         </button>
                     </div>
                 ) : (
-                    <div className="flex flex-col items-center gap-5 p-4 w-full text-center">
-                        <div className="flex gap-4 w-full max-w-[320px]">
+                    <div className="flex flex-col items-center gap-4 p-2 w-full text-center">
+                        <div className="grid grid-cols-2 gap-2 w-full max-w-[320px]">
                             <button
                                 type="button"
                                 onClick={triggerInput}
-                                className="flex-1 flex flex-col items-center justify-center gap-3 p-5 bg-surface border-2 border-border/50 rounded-2xl hover:border-primary group transition-all duration-300 active:scale-95 shadow-lg relative overflow-hidden"
+                                className="flex flex-col items-center justify-center gap-3 py-5 bg-surface border-2 border-border/50 rounded-2xl hover:border-primary group transition-all duration-300 active:scale-95 shadow-lg"
                             >
                                 <Upload className="w-7 h-7 text-text-secondary group-hover:text-primary transition-transform group-hover:-translate-y-1" />
                                 <span className="text-[11px] font-black uppercase tracking-wider text-text-secondary group-hover:text-primary">Subir</span>
@@ -214,16 +260,13 @@ const FileInput = ({ label, name, onChange, error }) => {
                             <button
                                 type="button"
                                 onClick={startCamera}
-                                className="flex-1 flex flex-col items-center justify-center gap-3 p-5 bg-surface border-2 border-border/50 rounded-2xl hover:border-primary group transition-all duration-300 active:scale-95 shadow-lg"
+                                className="flex flex-col items-center justify-center gap-3 py-5 bg-surface border-2 border-border/50 rounded-2xl hover:border-primary group transition-all duration-300 active:scale-95 shadow-lg"
                             >
                                 <Camera className="w-7 h-7 text-text-secondary group-hover:text-primary transition-transform group-hover:-translate-y-1" />
                                 <span className="text-[11px] font-black uppercase tracking-wider text-text-secondary group-hover:text-primary">Cámara</span>
                             </button>
                         </div>
-                        <div>
-                            <p className="text-[10px] text-text-secondary uppercase tracking-[0.2em] font-black">AI Auto-Compression</p>
-                            <p className="text-[9px] text-text-secondary/70 font-bold uppercase tracking-widest">Target: Under 200 KB</p>
-                        </div>
+                        <p className="text-xs text-text-secondary">Foto cuadrada · Recorte centrado</p>
                     </div>
                 )}
 
