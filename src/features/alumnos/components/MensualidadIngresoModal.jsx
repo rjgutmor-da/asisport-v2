@@ -80,10 +80,10 @@ export default function MensualidadIngresoModal({ alumno, editable, onCerrar }) 
                 {!cargando && ingreso?.motivo === 'sin_tarifa' && <p>La ficha no tiene tarifa de mensualidad.</p>}
                 {!cargando && ingreso?.motivo === 'tarifa_cero' && <p>La tarifa de la ficha no tiene un importe positivo.</p>}
                 {!cargando && !error && !ingreso?.motivo && !ingreso?.cuenta_id &&
-                    <p>El alumno quedó activo. No hay un borrador de ingreso disponible.</p>}
+                    <p>El alumno quedó activo. No hay una mensualidad de ingreso disponible.</p>}
                 {ingreso?.cuenta_id && (
                     <>
-                        <p>El borrador quedó guardado en Finanzas → Notas Automáticas.</p>
+                        <p>La primera mensualidad quedó registrada como deuda pendiente en Cuentas por Cobrar.</p>
                         {editable && (
                             <>
                                 <p className="font-medium">{moneda.format(ingreso.monto)}</p>
