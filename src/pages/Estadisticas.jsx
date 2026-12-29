@@ -615,33 +615,41 @@ const Estadisticas = () => {
                                 </div>
                             ) : (
                                 <div className="grid grid-cols-2 gap-px bg-border p-px">
-                                    {alumnoSeleccionado.registros.map((registro, index) => (
-                                        <div
-                                            key={`${registro.fecha}-${registro.estado}-${index}`}
-                                            className={`min-h-[58px] px-3 py-2 flex items-center justify-between gap-2 ${
-                                                registro.estado === 'Licencia'
-                                                    ? 'bg-warning/10 border-l-4 border-warning'
-                                                    : 'bg-surface border-l-4 border-success'
-                                            }`}
-                                        >
-                                            <span className="text-base md:text-lg font-black leading-tight">{formatAlumnoFecha(registro.fecha)}</span>
-                                            <span className={`text-[10px] font-black uppercase rounded-sm px-2 py-1 ${
-                                                registro.estado === 'Licencia'
-                                                    ? 'bg-warning/20 text-warning'
-                                                    : 'bg-success/15 text-success'
-                                            }`}>
-                                                {registro.estado === 'Licencia' ? 'Lic.' : 'Pres.'}
-                                            </span>
-                                            <div className="text-right text-[10px] font-bold text-text-secondary">
-                                                {registro.entrenador_nombre && (
-                                                    <div>{registro.entrenador_nombre}</div>
-                                                )}
-                                                {registro.entrenador_rol === 'Entrenarqueros' && (
-                                                    <span className="text-arquero">Entrenador de arqueros</span>
-                                                )}
+                                    {alumnoSeleccionado.registros.map((registro, index) => {
+                                        const esLicencia = registro.estado === 'Licencia';
+                                        const esPresente = registro.estado === 'Presente';
+                                        const etiquetaEstado = esLicencia ? 'Lic.' : esPresente ? 'Pres.' : registro.estado;
+                                        const estiloFila = esLicencia
+                                            ? 'bg-warning/10 border-l-4 border-warning'
+                                            : esPresente
+                                                ? 'bg-surface border-l-4 border-success'
+                                                : 'bg-surface border-l-4 border-border';
+                                        const estiloBadge = esLicencia
+                                            ? 'bg-warning/20 text-warning'
+                                            : esPresente
+                                                ? 'bg-success/15 text-success'
+                                                : 'bg-border/30 text-text-secondary';
+
+                                        return (
+                                            <div
+                                                key={`${registro.fecha}-${registro.estado}-${index}`}
+                                                className={`min-h-[58px] px-3 py-2 flex items-center justify-between gap-2 ${estiloFila}`}
+                                            >
+                                                <span className="text-base md:text-lg font-black leading-tight">{formatAlumnoFecha(registro.fecha)}</span>
+                                                <span className={`text-[10px] font-black uppercase rounded-sm px-2 py-1 ${estiloBadge}`}>
+                                                    {etiquetaEstado}
+                                                </span>
+                                                <div className="text-right text-[10px] font-bold text-text-secondary">
+                                                    {registro.entrenador_nombre && (
+                                                        <div>{registro.entrenador_nombre}</div>
+                                                    )}
+                                                    {registro.entrenador_rol === 'Entrenarqueros' && (
+                                                        <span className="text-arquero">Entrenador de arqueros</span>
+                                                    )}
+                                                </div>
                                             </div>
-                                        </div>
-                                    ))}
+                                        );
+                                    })}
                                 </div>
                             )}
                         </div>

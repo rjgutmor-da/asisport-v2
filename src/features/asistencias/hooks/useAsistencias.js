@@ -145,9 +145,19 @@ export const useAsistencias = () => {
     // Estado para verificar si ya se envió (Esto podría ser otra query, pero lo mantenemos simple por ahora)
     const [enviosRealizados, setEnviosRealizados] = useState(0);
 
+    // Limpiar cambios pendientes y foto grupal al cambiar de fecha o filtros
+    useEffect(() => {
+        setLocalChanges(new Map());
+        setFotoGrupalState(null);
+        setFotoGrupalPreview(null);
+    }, [selectedDate, selectedCancha, selectedHorario, selectedEntrenador]);
+
     // La RPC de carga ya incluye el estado de envío; no se dispara una consulta adicional.
     useEffect(() => {
-        if (!asistenciaData?.estadoEnvio) return;
+        if (!asistenciaData?.estadoEnvio) {
+            setEnviosRealizados(0);
+            return;
+        }
         const reenvioKey = `asistencia_reenvio_${selectedDate}_${selectedCancha || 'all'}_${selectedHorario || 'all'}`;
         const reenviadoLocal = localStorage.getItem(reenvioKey) === 'true';
         setEnviosRealizados(asistenciaData.estadoEnvio.existe ? (reenviadoLocal ? 2 : 1) : 0);
@@ -313,6 +323,9 @@ export const useAsistencias = () => {
 
             // Recargar
             await refresh();
+            if (resultados.fallidos === 0) {
+                setLocalChanges(new Map());
+            }
 
             return resultados; // Para mostrar resumen en UI
         } catch (error) {

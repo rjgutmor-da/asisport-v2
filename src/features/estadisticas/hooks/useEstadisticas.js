@@ -204,6 +204,7 @@ export const useEstadisticas = () => {
     const tableData = useMemo(() => {
         const serie = estadisticasData?.serie_diaria || [];
         return serie
+            .filter(item => (item.presentes || 0) > 0 || (item.licencias || 0) > 0)
             .slice()
             .sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime())
             .map(item => {
@@ -216,7 +217,18 @@ export const useEstadisticas = () => {
             });
     }, [estadisticasData?.serie_diaria]);
 
-    const alumnoSeleccionado = estadisticasData?.alumno_seleccionado || null;
+    // Excluir registros 'Ausente' del desglose visual del alumno para que coincida con los contadores de Presentes y Licencias
+    const alumnoSeleccionado = useMemo(() => {
+        const alumno = estadisticasData?.alumno_seleccionado;
+        if (!alumno) return null;
+
+        return {
+            ...alumno,
+            registros: (alumno.registros || []).filter(
+                (r) => r.estado === 'Presente' || r.estado === 'Licencia'
+            )
+        };
+    }, [estadisticasData?.alumno_seleccionado]);
 
     const dateRangeText = useMemo(() => {
         const format = (d) => d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' });
